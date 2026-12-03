@@ -51,6 +51,7 @@ from vllm.v1.core.kv_cache_manager import KVCacheBlocks, KVCacheManager, Request
 from vllm.v1.core.kv_cache_utils import (
     BlockHash,
     BlockHashWithGroupId,
+    ExternalKVLoad,
     KVCacheBlock,
     get_block_hash,
     get_group_id,
@@ -7061,3 +7062,19 @@ def test_estimate_cached_tokens_tracks_hashed_prefix_of_each_group():
     full_attention_blocks = manager.get_blocks(request.request_id).blocks[0]
     manager.block_pool.evict_blocks({full_attention_blocks[3].block_id})
     assert manager.estimate_cached_tokens(request) == 3 * block_size
+
+
+def test_unconfirmed_external_blocks_do_not_hide_ready_duplicates():
+    blocks = [KVCacheBlock(block_id=i) for i in range(2)]
+    cache = BlockHashToBlockMap(blocks)
+    key = make_block_hash_with_group_id(BlockHash(b"h" * 32), 0)
+    load = ExternalKVLoad()
+    blocks[0].external_load = load
+    cache.insert(key, blocks[0])
+    assert cache.get_one_block(key) is None
+    cache.insert(key, blocks[1])
+    assert cache.get_one_block(key) is blocks[1]
+    cache.pop(key, blocks[1].block_id)
+    assert cache.get_one_block(key) is None
+    load.ready = True
+    assert cache.get_one_block(key) is blocks[0]
